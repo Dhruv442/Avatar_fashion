@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, ArrowUpRight, ChevronDown, Heart, Search, ShoppingBag, SlidersHorizontal, X, Check, ShieldCheck, PackageCheck, Shirt, Sparkles, Menu, UserRound } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, ChevronDown, Heart, Search, ShoppingBag, SlidersHorizontal, X, Check, ShieldCheck, PackageCheck, Shirt, Sparkles, Menu, UserRound, Minus, Plus } from 'lucide-react'
+import { addCartItem, getCart, updateCartQuantity, removeCartItem, emptyCart, type Cart } from './cart'
 import AuthPanel from './AuthPanel'
 import { getSession, type Customer } from './auth'
 import { getCategories, getProducts, getProduct, formatPrice, imageFor, type Category, type Product, type Variant } from './api'
 
-type BagLine = { product: Product; variant: Variant; quantity: number }
 type Sort = 'featured' | 'price-low' | 'price-high'
 const categoryImages: Record<string, string> = {
   men: '/images/black-tee.webp', women: '/images/linen-shirt.webp', kids: '/images/kids-tee.webp',
 }
 
-function ProductImage({ product, className = '' }: { product: Product; className?: string }) {
+function ProductImage({ product, className = '' }: { product: Pick<Product, 'name'|'slug'>; className?: string }) {
   const src = imageFor(product.slug)
   return src ? <img className={className} src={src} alt={product.name} loading="lazy" /> : <div className={`image-fallback ${className}`}><Shirt size={48} strokeWidth={1} /><span>{product.name}</span></div>
 }
@@ -62,7 +62,7 @@ function ProductDetail({ id, onClose, onAdd }: { id: number; onClose: () => void
         <h3>Select a size and colour</h3><div className="variant-grid">
           {product.variants.map(v => <button key={v.id} className={`variant ${selected === v.id ? 'selected-variant' : ''}`} disabled={!v.in_stock || v.stock <= 0} onClick={() => setSelected(v.id)} aria-pressed={selected === v.id} aria-label={`${v.color} ${v.size}${v.in_stock && v.stock > 0 ? '' : ' out of stock'}`}><strong>{v.size}</strong><span>{v.color}</span><small>{v.in_stock && v.stock > 0 ? `${v.stock} in stock` : 'Out of stock'}</small></button>)}
         </div>{variant && <p className="variant-note"><Check size={16} /> {variant.sku} selected</p>}
-        <button className="dark-button add-bag" disabled={!variant} onClick={() => {if (variant) {onAdd(product, variant); onClose()}}}><ShoppingBag size={19} /> Add to demo bag</button><small className="demo-note">Demo bag only. No payment or order is created.</small>
+        <button className="dark-button add-bag" disabled={!variant} onClick={() => {if (variant) {onAdd(product, variant); onClose()}}}><ShoppingBag size={19} /> Add to bag</button><small className="demo-note">Sign in to save your bag. No payment or order is created yet.</small>
       </div>
     </div>}
   </Modal>
@@ -81,13 +81,16 @@ export default function App() {
   const [saved, setSaved] = useState<number[]>([])
   const [wishlistOnly, setWishlistOnly] = useState(false)
   const [detailId, setDetailId] = useState<number | null>(null)
-  const [bag, setBag] = useState<BagLine[]>([])
+  const [cart, setCart] = useState<Cart>(emptyCart)
+  const [cartBusy, setCartBusy] = useState(false)
+  const [cartError, setCartError] = useState('')
   const [bagOpen, setBagOpen] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
   const [notice, setNotice] = useState('')
   const [user, setUser] = useState<Customer | null>(null)
   const [accountOpen, setAccountOpen] = useState(false)
   const collection = useRef<HTMLElement>(null)
+  const cartRevision = useRef(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -103,6 +106,16 @@ export default function App() {
     getSession(controller.signal).then(session=>setUser(session.user ?? null)).catch(()=>{})
     return ()=>controller.abort()
   }, [])
+
+  const userId = user?.id
+  useEffect(() => {
+    setCart(emptyCart); setCartError('')
+    const revision = ++cartRevision.current
+    if (!userId) return
+    const controller = new AbortController()
+    getCart(controller.signal).then(value=>{if(cartRevision.current===revision)setCart(value)}).catch(e=>{if(e.name!=='AbortError' && cartRevision.current===revision)setCartError(e.message)})
+    return ()=>controller.abort()
+  }, [userId])
 
   const filtered = useMemo(() => {
     const word = search.trim().toLowerCase()
@@ -121,17 +134,31 @@ export default function App() {
     collection.current?.scrollIntoView({ behavior: 'smooth' })
   }
   function toggleSaved(id: number) { setSaved(prev=>prev.includes(id) ? prev.filter(x=>x!==id) : [...prev,id]) }
-  function addBag(product: Product, variant: Variant) {
-    setBag(prev => {
-      const line = prev.find(x=>x.variant.id===variant.id)
-      if (line) return prev.map(x=>x.variant.id===variant.id ? {...x, quantity: Math.min(x.quantity+1,variant.stock), variant} : x)
-      return [...prev,{product,variant,quantity:1}]
-    })
-    setNotice(`Your demo bag has been updated: ${product.name} (${variant.size}).`)
-    setBagOpen(true)
+  async function cartAction(action: () => Promise<Cart>, message: string) {
+    if (cartBusy) return
+    const revision=++cartRevision.current
+    setCartBusy(true);setCartError('');setNotice('')
+    try {
+      const value=await action()
+      if(cartRevision.current===revision){setCart(value);setNotice(message)}
+    } catch(e) {
+      if(cartRevision.current===revision){
+        setCartError(e instanceof Error ? e.message : 'Unable to update your bag.')
+        try {const value=await getCart();if(cartRevision.current===revision)setCart(value)} catch {}
+      }
+    } finally {setCartBusy(false)}
   }
-  const bagCount = bag.reduce((sum,x)=>sum+x.quantity,0)
-  const total = bag.reduce((sum,x)=>sum+Number(x.product.price)*x.quantity,0)
+  function addBag(product: Product, variant: Variant) {
+    if (!user) {setAccountOpen(true);return}
+    setBagOpen(true)
+    void cartAction(()=>addCartItem(variant.id), `${product.name} (${variant.size}) added to your bag.`)
+  }
+  function openBag() {
+    setBagOpen(true);setNotice('')
+    if(user) void cartAction(getCart, '')
+  }
+  const bagCount = user ? cart.item_count : 0
+
 
   return <div className="app">
     <div className="announcement"><Sparkles size={14} /><span>THE EVERYDAY EDIT</span><span className="announcement-divider" /> <span>Fashion for every generation</span><span className="announcement-divider" /><span>Portfolio demo · INR</span></div>
@@ -148,7 +175,7 @@ export default function App() {
           <form className="search-form" role="search" onSubmit={e=>{e.preventDefault();collection.current?.scrollIntoView({behavior:'smooth'})}}><Search size={17}/><input aria-label="Search products" placeholder="Search fashion" value={search} onChange={e=>setSearch(e.target.value)}/></form>
           <button className={`icon-button header-wishlist ${wishlistOnly?'is-saved':''}`} aria-label="Show wishlist" onClick={()=>{setWishlistOnly(!wishlistOnly);setCategory('all');collection.current?.scrollIntoView({behavior:'smooth'})}}><Heart size={21}/>{saved.length>0 && <span className="count">{saved.length}</span>}</button>
           <button className="icon-button account-button" aria-label={user ? 'Account: ' + user.username : 'Open account'} onClick={()=>setAccountOpen(true)}><UserRound size={21}/>{user && <span className="account-dot" />}</button>
-          <button className="icon-button bag-button" aria-label={`Open demo bag (${bagCount} items)`} onClick={()=>setBagOpen(true)}><ShoppingBag size={21}/><span className="count">{bagCount}</span></button>
+          <button className="icon-button bag-button" aria-label={`Open shopping bag (${bagCount} items)`} onClick={openBag}><ShoppingBag size={21}/><span className="count">{bagCount}</span></button>
         </div>
       </div>
     </header>
@@ -195,9 +222,28 @@ export default function App() {
 
       <section className="editorial"><div className="editorial-image"><img src="/images/hero.webp" alt="AVATAR editorial collection" loading="lazy"/></div><div><p className="eyebrow">STYLE WITHOUT THE NOISE</p><h2>Simple pieces.<br/><em>Infinite possibilities.</em></h2><p>Designed around the essentials you reach for again and again.</p><button className="light-button" onClick={()=>browse()}>Discover AVATAR <ArrowRight size={17}/></button></div></section>
     </main>
-    <footer className="site-footer"><div className="footer-content"><div><a href="#" className="wordmark footer-logo">AV<span>A</span>TAR.</a><p>Every day, your way.<br/>An independent full-stack learning project.</p></div><div><h3>Collections</h3><button onClick={()=>browse('men')}>Men</button><button onClick={()=>browse('women')}>Women</button><button onClick={()=>browse('kids')}>Kids</button></div><div><h3>Explore</h3><button onClick={()=>browse()}>New arrivals</button><button onClick={()=>{setWishlistOnly(true);setCategory('all');collection.current?.scrollIntoView({behavior:'smooth'})}}>Wishlist</button><button onClick={()=>setBagOpen(true)}>Demo bag</button></div><div><h3>About the project</h3><p>React · Django REST Framework<br/>Live catalog · Sandbox only</p><a href="https://github.com/Dhruv442/Avatar_fashion">View the source <ArrowUpRight size={15}/></a></div></div><div className="footer-bottom"><span>© 2026 AVATAR. Portfolio demonstration.</span><span>Made for learning, not real purchases.</span></div></footer>
+    <footer className="site-footer"><div className="footer-content"><div><a href="#" className="wordmark footer-logo">AV<span>A</span>TAR.</a><p>Every day, your way.<br/>An independent full-stack learning project.</p></div><div><h3>Collections</h3><button onClick={()=>browse('men')}>Men</button><button onClick={()=>browse('women')}>Women</button><button onClick={()=>browse('kids')}>Kids</button></div><div><h3>Explore</h3><button onClick={()=>browse()}>New arrivals</button><button onClick={()=>{setWishlistOnly(true);setCategory('all');collection.current?.scrollIntoView({behavior:'smooth'})}}>Wishlist</button><button onClick={openBag}>Shopping bag</button></div><div><h3>About the project</h3><p>React · Django REST Framework<br/>Live catalog · Sandbox only</p><a href="https://github.com/Dhruv442/Avatar_fashion">View the source <ArrowUpRight size={15}/></a></div></div><div className="footer-bottom"><span>© 2026 AVATAR. Portfolio demonstration.</span><span>Made for learning, not real purchases.</span></div></footer>
     {accountOpen && <Modal label="AVATAR account" onClose={()=>setAccountOpen(false)}><AuthPanel user={user} onUser={setUser}/></Modal>}
     {detailId!==null && <ProductDetail key={detailId} id={detailId} onClose={()=>setDetailId(null)} onAdd={addBag}/>}
-    {bagOpen && <Modal label="Demo shopping bag" onClose={()=>setBagOpen(false)}><div className="bag-content"><p className="eyebrow">YOUR AVATAR EDIT</p><h2>Shopping bag ({bagCount})</h2>{notice && <p className="bag-notice" role="status"><Check size={16}/>{notice}</p>}{bag.length===0?<p className="empty-bag">Your bag is empty. Explore the collection to choose a size.</p>:<><ul className="bag-lines">{bag.map(line=><li key={line.variant.id}><ProductImage product={line.product}/><div><strong>{line.product.name}</strong><p>{line.variant.color} / {line.variant.size} · Qty {line.quantity}</p><button className="remove-button" onClick={()=>setBag(prev=>prev.filter(x=>x.variant.id!==line.variant.id))}>Remove</button></div><strong>{formatPrice(Number(line.product.price)*line.quantity)}</strong></li>)}</ul><div className="subtotal"><span>Estimated subtotal</span><strong>{formatPrice(total)}</strong></div></>}<p className="demo-note">Frontend-only demo bag. Inventory is not reserved, and checkout is not available yet.</p><button className="dark-button" onClick={()=>setBagOpen(false)}>Continue shopping <ArrowRight size={17}/></button></div></Modal>}
+    {bagOpen && <Modal label="Shopping bag" onClose={()=>setBagOpen(false)}><div className="bag-content">
+      <p className="eyebrow">YOUR AVATAR EDIT</p><h2>Shopping bag ({bagCount})</h2>
+      {notice && <p className="bag-notice" role="status"><Check size={16}/>{notice}</p>}
+      {cartError && <p className="auth-error" role="alert">{cartError}</p>}
+      {!user ? <div className="empty-bag"><p>Sign in to save your shopping bag across visits.</p><button className="dark-button" onClick={()=>{setBagOpen(false);setAccountOpen(true)}}>Sign in</button></div> :
+        cart.items.length===0 ? <p className="empty-bag">{cartBusy?'Loading bag…':'Your bag is empty. Explore the collection to choose a size.'}</p> :
+        <><ul className="bag-lines">{cart.items.map(line=><li key={line.id}><ProductImage product={line.product}/><div>
+        <strong>{line.product.name}</strong><p>{line.variant.color} / {line.variant.size} · Qty {line.quantity}</p>
+        {!line.available && <p className="cart-unavailable">Stock changed; adjust quantity or remove this item.</p>}
+        <div className="quantity-control">
+          <button type="button" aria-label={`Decrease quantity of ${line.product.name}`} disabled={cartBusy || line.quantity<=1} onClick={()=>void cartAction(()=>updateCartQuantity(line.id,line.quantity-1),'Quantity updated.')}><Minus size={14}/></button>
+          <span>{line.quantity}</span>
+          <button type="button" aria-label={`Increase quantity of ${line.product.name}`} disabled={cartBusy || !line.available || line.quantity>=line.variant.stock || line.quantity>=100} onClick={()=>void cartAction(()=>updateCartQuantity(line.id,line.quantity+1),'Quantity updated.')}><Plus size={14}/></button>
+          <button className="remove-button" disabled={cartBusy} onClick={()=>void cartAction(()=>removeCartItem(line.id),'Item removed.')}>Remove</button>
+        </div></div><strong>{formatPrice(line.line_total)}</strong></li>)}</ul>
+        <div className="subtotal"><span>Estimated subtotal</span><strong>{formatPrice(cart.subtotal)}</strong></div></>}
+      <p className="demo-note">Your bag is saved to your account. Inventory is not reserved, and payment is not available yet.</p>
+      <button className="dark-button" onClick={()=>setBagOpen(false)}>Continue shopping <ArrowRight size={17}/></button>
+      </div></Modal>}
+
   </div>
 }

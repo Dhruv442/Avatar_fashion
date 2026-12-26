@@ -67,3 +67,10 @@ sessions and CSRF-protected JSON endpoints. The React account panel supports
 registration, login, persistent session and logout. Use a private browser
 window to test separately from Django admin. See [authentication lesson](docs/03-authentication.md).
 Production hardening and backend cart are later milestones.
+
+## Milestone 4: Persistent customer cart
+Django's authenticated cart stores per-customer variants and quantities;
+the server enforces available stock and calculates decimal prices. Cart
+contents persist across refreshes and sessions. Apply the new migration
+before running the backend. See [cart lesson](docs/04-persistent-cart.md).
+No stock reservation or payment processing yet.
