@@ -48,3 +48,15 @@ connection/concurrency testing is a later milestone. No live deployment.
 See [catalog design](docs/01-catalog-design.md). Future slices: React storefront,
 customer authentication, cart, transactional orders and sandbox checkout, then
 tests, Docker, CI/CD and deployment.
+
+## Milestone 2: React storefront
+Start the Django server first. In a second terminal from the project root:
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+Open the Vite URL (usually http://localhost:5173). The Vite proxy sends API
+requests to Django on 127.0.0.1:8000. See [storefront setup and learning notes](docs/02-storefront.md).
+This milestone adds the responsive catalogue, search, sorting, variant
+selection and a frontend-only demonstration bag. No real checkout.
