@@ -60,3 +60,10 @@ Open the Vite URL (usually http://localhost:5173). The Vite proxy sends API
 requests to Django on 127.0.0.1:8000. See [storefront setup and learning notes](docs/02-storefront.md).
 This milestone adds the responsive catalogue, search, sorting, variant
 selection and a frontend-only demonstration bag. No real checkout.
+
+## Milestone 3: Customer authentication
+Registered customer accounts use Django's built-in password hashing, server
+sessions and CSRF-protected JSON endpoints. The React account panel supports
+registration, login, persistent session and logout. Use a private browser
+window to test separately from Django admin. See [authentication lesson](docs/03-authentication.md).
+Production hardening and backend cart are later milestones.

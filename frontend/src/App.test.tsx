@@ -7,7 +7,7 @@ const women: Category = {id:2,name:'Women',slug:'women',parent:null}
 const tee: Product = { id:1,name:'Everyday Black Tee',slug:'everyday-black-tee',description:'Cotton tee', price:'799.00',category:men,variants:[{id:1,sku:'M',size:'M',color:'Black',stock:5,in_stock:true},{id:2,sku:'L',size:'L',color:'Black',stock:0,in_stock:false}]}
 const shirt: Product = {id:2,name:'Linen Relaxed Shirt',slug:'linen-relaxed-shirt',description:'Linen shirt',price:'1299.00',category:women,variants:[{id:3,sku:'S',size:'S',color:'White',stock:3,in_stock:true}]}
 const setup = () => {
-  vi.stubGlobal('fetch', vi.fn(async (path:string) => ({ok:true,json:async()=>path.includes('categories')?[men,women]:path.includes('/1/')?tee:[tee,shirt]})))
+  vi.stubGlobal('fetch', vi.fn(async (path:string) => ({ok:true,json:async()=>path.includes('/auth/session/')?{user:null,csrfToken:'synthetic-test-token'}:path.includes('categories')?[men,women]:path.includes('/1/')?tee:[tee,shirt]})))
   render(<App/>)
 }
 describe('AVATAR catalog',()=>{
@@ -33,5 +33,34 @@ describe('AVATAR catalog',()=>{
     render(<App/>)
     expect(await screen.findByRole('alert')).toHaveTextContent('catalog is temporarily unavailable')
     expect(screen.getByRole('button',{name:'Retry'})).toBeInTheDocument()
+  })
+})
+
+describe('AVATAR account UI',()=>{
+  it('creates a session using CSRF header and displays the signed-in account',async()=>{
+    let currentUser: {id:number;username:string;email:string} | null = null
+    const mock=vi.fn(async (path:string, init?:RequestInit)=>{
+      if(path.includes('/auth/register/')){
+        expect((init?.headers as Record<string,string>)['X-CSRFToken']).toBe('synthetic-csrf')
+        expect(init?.credentials).toBe('same-origin')
+        const data=JSON.parse(String(init?.body))
+        currentUser={id:9,username:data.username,email:data.email}
+        return {ok:true,json:async()=>({user:currentUser,csrfToken:'rotated-token'})}
+      }
+      if(path.includes('/auth/session/'))return {ok:true,json:async()=>({user:currentUser,csrfToken:'synthetic-csrf'})}
+      return {ok:true,json:async()=>path.includes('categories')?[men,women]:[tee,shirt]}
+    })
+    vi.stubGlobal('fetch',mock)
+    render(<App/>)
+    fireEvent.click(screen.getByRole('button',{name:'Open account'}))
+    const dialog=screen.getByRole('dialog',{name:'AVATAR account'})
+    fireEvent.click(within(dialog).getByRole('button',{name:'Create account'}))
+    fireEvent.change(within(dialog).getByLabelText('Username'),{target:{value:'test-shopper'}})
+    fireEvent.change(within(dialog).getByLabelText('Email'),{target:{value:'demo@example.test'}})
+    fireEvent.change(within(dialog).getByLabelText('Password',{exact:true}),{target:{value:'Demo-test-password123!'}})
+    fireEvent.change(within(dialog).getByLabelText('Confirm password'),{target:{value:'Demo-test-password123!'}})
+    fireEvent.click(within(dialog).getAllByRole('button',{name:'Create account'})[1])
+    expect(await within(dialog).findByRole('heading',{name:'Hey, test-shopper.'})).toBeInTheDocument()
+    expect(screen.getByRole('button',{name:'Account: test-shopper'})).toBeInTheDocument()
   })
 })
